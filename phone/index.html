@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Phone notifications</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 1.125rem/1.5 system-ui, sans-serif; max-width: 32rem; margin: 0 auto; padding: 2rem 1.25rem; }
+  button { font: inherit; font-weight: 600; width: 100%; padding: .9rem; border: 0; border-radius: .6rem; background: #1f6f4a; color: #fff; }
+  button:disabled { opacity: .5; }
+  textarea { font: .8rem/1.4 ui-monospace, monospace; width: 100%; box-sizing: border-box; height: 9rem; margin: 1rem 0; padding: .6rem; }
+</style>
+</head>
+<body>
+<h1>Phone notifications</h1>
+<p id="status" role="status">Turn on notifications from your own PC on this phone.</p>
+<button id="on">Turn on</button>
+<div id="done" hidden>
+  <textarea id="text" readonly aria-label="Sign-up text"></textarea>
+  <button id="copy">Copy</button>
+</div>
+<script>
+  // The public half of the sender's key comes after the # in the address, so it is never sent to this site.
+  const key = location.hash.slice(1);
+  const status = document.getElementById('status'), on = document.getElementById('on'), copy = document.getElementById('copy'), text = document.getElementById('text');
+  const say = words => { status.textContent = words; };
+
+  function bytes(s) {
+    const b = atob(s.replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from(b, c => c.charCodeAt(0));
+  }
+
+  let sender = null;
+  try { sender = bytes(key); } catch { }
+  if (!sender || sender.length !== 65) { on.disabled = true; say('This link is incomplete. Open the full link you were given.'); }
+  else if (!('serviceWorker' in navigator) || !('PushManager' in window)) { on.disabled = true; say('This browser can’t receive notifications. Open the link in Chrome.'); }
+
+  on.onclick = async () => {
+    on.disabled = true;
+    try {
+      if (await Notification.requestPermission() !== 'granted') { say('Notifications are blocked for this site. Allow them in the site settings, then try again.'); on.disabled = false; return; }
+      await navigator.serviceWorker.register('sw.js');
+      const worker = await navigator.serviceWorker.ready;
+      // A sign-up belongs to one key, so an earlier one has to go before another can be made.
+      const old = await worker.pushManager.getSubscription();
+      if (old) await old.unsubscribe();
+      const made = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: sender });
+      text.value = JSON.stringify(made);
+      document.getElementById('done').hidden = false;
+      on.hidden = true;
+      say('This phone is ready. Copy this text and send it back to where you got the link.');
+    } catch (e) { say('That didn’t work: ' + e.message); on.disabled = false; }
+  };
+
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(text.value); copy.textContent = 'Copied'; }
+    catch { text.select(); }
+  };
+</script>
+</body>
+</html>
