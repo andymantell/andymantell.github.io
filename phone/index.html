@@ -22,8 +22,8 @@
   <button id="copy">Copy</button>
 </div>
 <script>
-  // The public half of the sender's key comes after the # in the address, so it is never sent to this site.
-  const key = location.hash.slice(1);
+  // The public half of the sender's key. It can only check messages, not send them. Another can be given after a # in the address.
+  const key = location.hash.slice(1) || 'BAm6cHc-kr5cIjhgYuomlgtSlf9C9RHVAJycV5xXkctPfIZbpuBdQUm4aeGR0lQx7o5N3p42euGPG_FPjPVE5X0';
   const status = document.getElementById('status'), on = document.getElementById('on'), copy = document.getElementById('copy'), text = document.getElementById('text');
   const say = words => { status.textContent = words; };
 
@@ -35,18 +35,27 @@
   let sender = null;
   try { sender = bytes(key); } catch { }
   if (!sender || sender.length !== 65) { on.disabled = true; say('This link is incomplete. Open the full link you were given.'); }
-  else if (!('serviceWorker' in navigator) || !('PushManager' in window)) { on.disabled = true; say('This browser can’t receive notifications. Open the link in Chrome.'); }
+  else if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) { on.disabled = true; say('This browser can’t receive notifications. Open the link in Chrome.'); }
+
+  // Waits for one step, and says so if it takes too long rather than sitting there.
+  const within = (promise, seconds, words) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error(words)), seconds * 1000))]);
 
   on.onclick = async () => {
     on.disabled = true;
     try {
+      if (Notification.permission === 'default') {
+        say('Chrome should now be asking to show notifications. Tap Allow.');
+        setTimeout(() => { if (Notification.permission === 'default' && on.disabled) say('Still waiting for you to allow notifications. If Chrome isn’t asking, tap the icon to the left of the address, then Permissions, and turn on Notifications. If you can’t see an address bar, open this link in Chrome itself.'); }, 6000);
+      }
       if (await Notification.requestPermission() !== 'granted') { say('Notifications are blocked for this site. Allow them in the site settings, then try again.'); on.disabled = false; return; }
-      await navigator.serviceWorker.register('sw.js');
-      const worker = await navigator.serviceWorker.ready;
+      say('Allowed. Setting up…');
+      await within(navigator.serviceWorker.register('sw.js'), 20, 'the page could not set itself up (step 1)');
+      const worker = await within(navigator.serviceWorker.ready, 20, 'the page could not set itself up (step 2)');
+      say('Signing this phone up…');
       // A sign-up belongs to one key, so an earlier one has to go before another can be made.
       const old = await worker.pushManager.getSubscription();
       if (old) await old.unsubscribe();
-      const made = await worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: sender });
+      const made = await within(worker.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: sender }), 30, 'Google’s push service did not answer (step 3)');
       text.value = JSON.stringify(made);
       document.getElementById('done').hidden = false;
       on.hidden = true;
